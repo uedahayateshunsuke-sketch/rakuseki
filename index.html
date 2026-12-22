@@ -108,6 +108,7 @@
         <option value="gsi">地理院 標準地図</option>
         <option value="gsiphoto">地理院 航空写真</option>
         <option value="osm">OpenStreetMap</option>
+        <option value="cyclosm">OSM CyclOSM（等高線）</option>
         <option value="gmap">Google 道路</option>
         <option value="gsat">Google 航空写真</option>
       </select>
@@ -308,6 +309,7 @@ const TILES={
   gsi:{u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:GSI_A,z:18},
   gsiphoto:{u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:GSI_A,z:18},
   osm:{u:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap contributors",z:19},
+  cyclosm:{u:"https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",a:"<a href='https://www.cyclosm.org' target='_blank'>CyclOSM</a> | © <a href='https://www.openstreetmap.org/copyright' target='_blank'>OpenStreetMap</a> contributors",z:20},
   gmap:{u:"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",a:"© Google",z:20},
   gsat:{u:"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",a:"© Google",z:20}
 };
