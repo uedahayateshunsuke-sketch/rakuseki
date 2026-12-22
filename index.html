@@ -8,9 +8,9 @@
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:sans-serif;background:#f2f4f7;color:#222}
-  header{background:#1f5f8b;color:#fff;padding:10px 14px;position:sticky;top:0;z-index:1000;display:flex;justify-content:space-between;align-items:center}
+  header{background:#1f5f8b;color:#fff;padding:10px 14px;position:sticky;top:0;z-index:2000;display:flex;justify-content:space-between;align-items:center}
   header h1{font-size:17px;margin:0}
-  nav{display:flex;background:#fff;border-bottom:1px solid #ccc;position:sticky;top:44px;z-index:999}
+  nav{display:flex;background:#fff;border-bottom:1px solid #ccc;position:sticky;top:44px;z-index:1999}
   nav button{flex:1;padding:12px 4px;border:0;background:#fff;font-size:15px;border-bottom:3px solid transparent}
   nav button.active{border-bottom-color:#1f5f8b;color:#1f5f8b;font-weight:bold}
   section{display:none;padding:12px}
@@ -27,7 +27,6 @@
   .card .t{font-weight:bold}
   .photos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
   .photos img{width:90px;height:90px;object-fit:cover;border-radius:6px}
-  #map{height:65vh;border-radius:8px}
   .small{font-size:12px;color:#555}
   .stab{border:1px solid #aaa;border-radius:6px;padding:8px;margin-top:6px;background:#fff;display:flex;gap:8px;align-items:flex-start}
   .stab input{width:auto;margin-top:3px}
@@ -36,6 +35,21 @@
   .seg label{flex:1;margin:0;font-weight:normal;border:1px solid #aaa;border-radius:6px;padding:10px;text-align:center;background:#fff;font-size:16px}
   .seg label.sel{border-color:#1f5f8b;background:#e8f1f8;font-weight:bold}
   .seg input{display:none}
+
+  /* ---- 位置図 ---- */
+  #mapWrap{position:relative;z-index:0}
+  #map{height:62vh;border-radius:8px;z-index:0}
+  .leaflet-pane,.leaflet-top,.leaflet-bottom,.leaflet-control{z-index:auto !important}
+  .leaflet-container{z-index:0}
+  .mapbar{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;position:relative;z-index:10}
+  .mapbar button{padding:12px 4px;border:2px solid #1f5f8b;border-radius:8px;background:#fff;color:#1f5f8b;font-size:15px;font-weight:bold}
+  .mapbar button.active{background:#1f5f8b;color:#fff}
+  .mapnow{position:relative;z-index:10;margin:0 0 6px;font-size:14px;font-weight:bold;color:#1f5f8b}
+  .mapbtns{display:flex;gap:6px;margin-top:8px;position:relative;z-index:10}
+  .mapbtns button{flex:1;padding:11px;border:0;border-radius:8px;background:#2e8b57;color:#fff;font-size:15px}
+  .mapswitch{background:#fff;border-radius:6px;box-shadow:0 1px 5px #0005;overflow:hidden}
+  .mapswitch button{display:block;width:100%;padding:8px 10px;border:0;background:#fff;font-size:13px;text-align:left}
+  .mapswitch button.active{background:#1f5f8b;color:#fff}
 </style>
 </head>
 <body>
@@ -93,16 +107,14 @@
 </section>
 
 <section id="map">
-  <label>地図の種類</label>
-  <select id="mapType">
-    <option value="gsi">国土地理院 標準地図</option>
-    <option value="gsiphoto">国土地理院 航空写真</option>
-    <option value="osm">OpenStreetMap</option>
-    <option value="gmap">Google Map（道路）</option>
-    <option value="gsat">Google Map（航空写真）</option>
-  </select>
-  <div id="map" style="margin-top:8px"></div>
-  <div class="small">※Google Mapタイルは非公式の取得方法です。業務利用時は利用規約をご確認ください。</div>
+  <div class="mapnow" id="mapNow">表示中：国土地理院 標準地図</div>
+  <div class="mapbar" id="mapBar"></div>
+  <div id="mapWrap"><div id="map"></div></div>
+  <div class="mapbtns">
+    <button id="btnLocate">現在地へ移動</button>
+    <button id="btnFit">全地点を表示</button>
+  </div>
+  <div class="small" style="margin-top:6px">※Google Mapタイルは非公式の取得方法です。業務利用時は利用規約をご確認ください。</div>
 </section>
 
 <section id="list">
@@ -175,7 +187,6 @@ function renderPlace(sel){
 }
 renderPlace("単体");
 
-// 番号は通し番号のみ（既存の"S1"等も数字部分だけ見る）
 function nextNo(){
   const nums=items.map(i=>parseInt(String(i.no||"").replace(/\D/g,""))||0);
   return String((nums.length?Math.max(...nums):0)+1);
@@ -286,43 +297,87 @@ $("importIn").onchange=async e=>{
 };
 
 // ---------- 地図 ----------
-let map,baseLayer,markerLayer,meMarker;
+let map,baseLayer,markerLayer,meMarker,curBase="gsi",lastPos=null;
+const GSI_A="<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>";
 const TILES={
-  gsi:{u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:"<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>",z:18},
-  gsiphoto:{u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:"<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>",z:18},
-  osm:{u:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap contributors",z:19},
-  gmap:{u:"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",a:"© Google",z:20},
-  gsat:{u:"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",a:"© Google",z:20}
+  gsi:{name:"国土地理院 標準地図",short:"地理院\n標準地図",u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:GSI_A,z:18},
+  gsiphoto:{name:"国土地理院 航空写真",short:"地理院\n航空写真",u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:GSI_A,z:18},
+  osm:{name:"OpenStreetMap",short:"OpenStreetMap",u:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap contributors",z:19},
+  gmap:{name:"Google Map（道路）",short:"Google\n道路",u:"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",a:"© Google",z:20},
+  gsat:{name:"Google Map（航空写真）",short:"Google\n航空写真",u:"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",a:"© Google",z:20}
 };
+
+function buildMapBar(){
+  $("mapBar").innerHTML=Object.keys(TILES).map(k=>
+    `<button data-k="${k}" class="${k===curBase?'active':''}">${TILES[k].short.replace("\n","<br>")}</button>`).join("");
+  $("mapBar").querySelectorAll("button").forEach(b=>b.onclick=()=>setBase(b.dataset.k));
+}
+function refreshMapUI(){
+  document.querySelectorAll("#mapBar button").forEach(b=>b.classList.toggle("active",b.dataset.k===curBase));
+  document.querySelectorAll(".mapswitch button").forEach(b=>b.classList.toggle("active",b.dataset.k===curBase));
+  $("mapNow").textContent="表示中："+TILES[curBase].name;
+}
+function setBase(k){
+  curBase=k;
+  if(map){
+    if(baseLayer)map.removeLayer(baseLayer);
+    const t=TILES[k];
+    baseLayer=L.tileLayer(t.u,{attribution:t.a,maxZoom:t.z}).addTo(map);
+    baseLayer.bringToBack();
+  }
+  refreshMapUI();
+}
+
 async function initMap(){
   items=await dbAll();
   if(!map){
+    buildMapBar();
     map=L.map("map").setView([36.525,137.927],15);
     markerLayer=L.layerGroup().addTo(map);
-    setBase("gsi");
-    $("mapType").onchange=e=>setBase(e.target.value);
+
+    // 地図の右上にも切替ボタン
+    const Ctl=L.Control.extend({
+      options:{position:"topright"},
+      onAdd:function(){
+        const d=L.DomUtil.create("div","mapswitch");
+        d.innerHTML=["gsi","gsiphoto"].map(k=>`<button data-k="${k}">${TILES[k].name}</button>`).join("");
+        L.DomEvent.disableClickPropagation(d);
+        d.querySelectorAll("button").forEach(b=>b.onclick=()=>setBase(b.dataset.k));
+        return d;
+      }
+    });
+    map.addControl(new Ctl());
+
+    setBase(curBase);
     map.locate({watch:true,enableHighAccuracy:true});
     map.on("locationfound",e=>{
+      lastPos=e.latlng;
       if(!meMarker)meMarker=L.circleMarker(e.latlng,{radius:8,color:"#fff",weight:2,fillColor:"#1e90ff",fillOpacity:1}).addTo(map);
       else meMarker.setLatLng(e.latlng);
     });
+    $("btnLocate").onclick=()=>{
+      if(lastPos)map.setView(lastPos,Math.max(map.getZoom(),17));
+      else alert("現在地を取得中です。位置情報の許可をご確認ください。");
+    };
+    $("btnFit").onclick=()=>fitAll();
   }
-  setTimeout(()=>map.invalidateSize(),100);
+  refreshMapUI();
+  setTimeout(()=>map.invalidateSize(),150);
+  drawMarkers();
+  fitAll();
+}
+function drawMarkers(){
   markerLayer.clearLayers();
-  const pts=[];
   const colors={1:"#c0392b",2:"#e67e22",3:"#f1c40f",4:"#27ae60",5:"#2980b9"};
   items.filter(i=>i.lat&&i.lon).forEach(i=>{
     const m=L.marker([i.lat,i.lon],{icon:L.divIcon({className:"",
       html:`<div style="background:${colors[i.stability]};color:#fff;border:2px solid #fff;border-radius:12px;padding:1px 6px;font-size:12px;font-weight:bold;white-space:nowrap;box-shadow:0 1px 3px #0008">${i.no}</div>`,iconSize:[40,20],iconAnchor:[20,10]})});
     m.bindPopup(`<b>${i.no}</b> ${i.kind}（${i.placement||"単体"}）<br>安定状態${i.stability}`).addTo(markerLayer);
-    pts.push([i.lat,i.lon]);
   });
-  if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:18});
 }
-function setBase(k){
-  if(baseLayer)map.removeLayer(baseLayer);
-  const t=TILES[k];
-  baseLayer=L.tileLayer(t.u,{attribution:t.a,maxZoom:t.z}).addTo(map);
+function fitAll(){
+  const pts=items.filter(i=>i.lat&&i.lon).map(i=>[i.lat,i.lon]);
+  if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:18});
 }
 
 // ---------- 起動 ----------
