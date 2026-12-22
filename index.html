@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>落石調査 外業アプリ</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:sans-serif;background:#f2f4f7;color:#222}
+  header{background:#1f5f8b;color:#fff;padding:10px 14px;position:sticky;top:0;z-index:1000;display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:17px;margin:0}
+  nav{display:flex;background:#fff;border-bottom:1px solid #ccc;position:sticky;top:44px;z-index:999}
+  nav button{flex:1;padding:12px 4px;border:0;background:#fff;font-size:15px;border-bottom:3px solid transparent}
+  nav button.active{border-bottom-color:#1f5f8b;color:#1f5f8b;font-weight:bold}
+  section{display:none;padding:12px}
+  section.active{display:block}
+  label{display:block;margin:10px 0 3px;font-weight:bold;font-size:14px}
+  input,select,textarea{width:100%;padding:10px;font-size:16px;border:1px solid #aaa;border-radius:6px;background:#fff}
+  .row{display:flex;gap:8px}
+  .row>div{flex:1}
+  .btn{display:block;width:100%;padding:13px;margin-top:10px;border:0;border-radius:8px;background:#1f5f8b;color:#fff;font-size:16px}
+  .btn.sub{background:#6c7a89}
+  .btn.red{background:#c0392b}
+  .btn.green{background:#2e8b57}
+  .card{background:#fff;border-radius:8px;padding:10px;margin-bottom:10px;box-shadow:0 1px 3px #0003}
+  .card .t{font-weight:bold}
+  .photos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .photos img{width:90px;height:90px;object-fit:cover;border-radius:6px}
+  #map{height:65vh;border-radius:8px}
+  .small{font-size:12px;color:#555}
+  .stab{border:1px solid #aaa;border-radius:6px;padding:8px;margin-top:6px;background:#fff;display:flex;gap:8px;align-items:flex-start}
+  .stab input{width:auto;margin-top:3px}
+  .stab.sel{border-color:#1f5f8b;background:#e8f1f8}
+</style>
+</head>
+<body>
+<header><h1>落石調査（外業）</h1><span id="cnt" class="small" style="color:#fff"></span></header>
+<nav>
+  <button class="active" data-tab="input">調査入力</button>
+  <button data-tab="map">位置図</button>
+  <button data-tab="list">一覧・出力</button>
+</nav>
+
+<section id="input" class="active">
+  <div class="card">
+    <div class="small" id="editing">新規入力</div>
+    <div class="row">
+      <div><label>番号</label><input id="no" placeholder="S1"></div>
+      <div><label>種別</label>
+        <select id="kind"><option>浮石</option><option>転石</option></select></div>
+    </div>
+
+    <label>位置（GPS）</label>
+    <div class="row">
+      <div><input id="lat" placeholder="緯度" inputmode="decimal"></div>
+      <div><input id="lon" placeholder="経度" inputmode="decimal"></div>
+    </div>
+    <div class="small" id="gpsinfo">未取得</div>
+    <button class="btn green" id="btnGps">現在地を取得</button>
+
+    <label>写真</label>
+    <input type="file" id="photoIn" accept="image/*" capture="environment" multiple>
+    <div class="photos" id="photos"></div>
+
+    <label>サイズ (m)</label>
+    <div class="row">
+      <div><input id="a" placeholder="a" inputmode="decimal"></div>
+      <div><input id="b" placeholder="b" inputmode="decimal"></div>
+      <div><input id="c" placeholder="c" inputmode="decimal"></div>
+    </div>
+
+    <label>斜面勾配 θ (°)</label>
+    <input id="theta" placeholder="例 42" inputmode="decimal">
+
+    <label>安定状態（落石対策便覧 P59）</label>
+    <div id="stabBox"></div>
+
+    <label>memo</label>
+    <textarea id="memo" rows="4" placeholder="自由に入力（コメント、割れ目、植生など）"></textarea>
+
+    <button class="btn" id="btnSave">保存</button>
+    <button class="btn sub" id="btnClear">入力クリア</button>
+  </div>
+</section>
+
+<section id="map">
+  <label>地図の種類</label>
+  <select id="mapType">
+    <option value="gsi">国土地理院（標準地図）</option>
+    <option value="gsiphoto">国土地理院（写真）</option>
+    <option value="osm">OpenStreetMap</option>
+    <option value="gmap">Google Map（道路）</option>
+    <option value="gsat">Google Map（航空写真）</option>
+  </select>
+  <div id="map" style="margin-top:8px"></div>
+  <div class="small">※Google Mapタイルは非公式の取得方法です。業務利用時は利用規約をご確認ください。</div>
+</section>
+
+<section id="list">
+  <div id="listBox"></div>
+  <button class="btn" id="btnExport">データ書き出し（JSON＋写真）</button>
+  <button class="btn sub" id="btnImport">JSON読み込み（バックアップ復元）</button>
+  <input type="file" id="importIn" accept=".json" style="display:none">
+  <button class="btn red" id="btnAll">全データ削除</button>
+</section>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const STAB = {
+ "転石":{
+  1:"木で停止", 2:"急崖上で停止、または完全露出", 3:"下部やや緩傾斜または2/3以上露出",
+  4:"下部に平坦面あり、または2/3～1/2程度露出", 5:"平坦面で停止、または1/2以下露出"},
+ "浮石":{
+  1:"完全に分離", 2:"下部の侵食が進行", 3:"不安定な形状", 4:"亀裂が発達", 5:"ほぼ健全"}
+};
+const EVAL = {
+ 1:"近い将来必ず滑落すると考えられるもの",
+ 2:"時期は予測できないが、いずれ滑落すると考えられるもの",
+ 3:"滑落する可能性が大きい",
+ 4:"滑落する可能性がある",
+ 5:"滑落の可能性がほとんどない"
+};
+
+// ---------- IndexedDB ----------
+let db;
+function openDB(){return new Promise((res,rej)=>{
+  const r=indexedDB.open("rockfall",1);
+  r.onupgradeneeded=e=>{e.target.result.createObjectStore("items",{keyPath:"id"})};
+  r.onsuccess=e=>{db=e.target.result;res()};
+  r.onerror=rej;
+});}
+const tx=(m)=>db.transaction("items",m).objectStore("items");
+const dbAll=()=>new Promise(r=>{const q=tx("readonly").getAll();q.onsuccess=()=>r(q.result)});
+const dbPut=(o)=>new Promise(r=>{const q=tx("readwrite").put(o);q.onsuccess=()=>r()});
+const dbDel=(id)=>new Promise(r=>{const q=tx("readwrite").delete(id);q.onsuccess=()=>r()});
+const dbClear=()=>new Promise(r=>{const q=tx("readwrite").clear();q.onsuccess=()=>r()});
+
+// ---------- UI ----------
+const $=id=>document.getElementById(id);
+let cur={id:null,photos:[]};
+let items=[];
+
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.remove("active"));
+  document.querySelectorAll("section").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");$(b.dataset.tab).classList.add("active");
+  if(b.dataset.tab==="map")initMap();
+  if(b.dataset.tab==="list")renderList();
+});
+
+function renderStab(sel){
+  const k=$("kind").value;
+  $("stabBox").innerHTML=Object.keys(STAB[k]).map(n=>`
+   <label class="stab ${sel==n?'sel':''}"><input type="radio" name="stab" value="${n}" ${sel==n?'checked':''}>
+   <div><b>${n}</b>：${STAB[k][n]}<br><span class="small">${EVAL[n]}</span></div></label>`).join("");
+  document.querySelectorAll('input[name=stab]').forEach(r=>r.onchange=()=>renderStab(r.value));
+}
+$("kind").onchange=()=>{renderStab(null)};
+renderStab(null);
+
+function nextNo(){
+  const nums=items.map(i=>parseInt((i.no||"").replace(/\D/g,""))||0);
+  return "S"+((nums.length?Math.max(...nums):0)+1);
+}
+
+// ---------- GPS ----------
+$("btnGps").onclick=()=>{
+  $("gpsinfo").textContent="取得中...";
+  navigator.geolocation.getCurrentPosition(p=>{
+    $("lat").value=p.coords.latitude.toFixed(7);
+    $("lon").value=p.coords.longitude.toFixed(7);
+    $("gpsinfo").textContent=`精度 約${Math.round(p.coords.accuracy)}m  ${new Date().toLocaleTimeString()}`;
+    cur.acc=p.coords.accuracy;
+  },e=>{$("gpsinfo").textContent="取得失敗："+e.message},
+  {enableHighAccuracy:true,timeout:30000,maximumAge:0});
+};
+
+// ---------- 写真 ----------
+function resize(file,max=1600){return new Promise(res=>{
+  const img=new Image(),u=URL.createObjectURL(file);
+  img.onload=()=>{
+    const s=Math.min(1,max/Math.max(img.width,img.height));
+    const c=document.createElement("canvas");c.width=img.width*s;c.height=img.height*s;
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",0.85));
+  };img.src=u;
+});}
+$("photoIn").onchange=async e=>{
+  for(const f of e.target.files){cur.photos.push(await resize(f));}
+  e.target.value="";renderPhotos();
+};
+function renderPhotos(){
+  $("photos").innerHTML=cur.photos.map((p,i)=>`<img src="${p}" onclick="delPhoto(${i})">`).join("");
+}
+window.delPhoto=i=>{if(confirm("この写真を削除しますか？")){cur.photos.splice(i,1);renderPhotos();}};
+
+// ---------- 保存 ----------
+function clearForm(){
+  cur={id:null,photos:[]};
+  ["lat","lon","a","b","c","theta","memo"].forEach(i=>$(i).value="");
+  $("no").value=nextNo();$("kind").value="浮石";
+  $("gpsinfo").textContent="未取得";$("editing").textContent="新規入力";
+  renderStab(null);renderPhotos();
+}
+$("btnClear").onclick=clearForm;
+$("btnSave").onclick=async()=>{
+  const st=document.querySelector('input[name=stab]:checked');
+  if(!$("no").value){alert("番号を入力してください");return;}
+  if(!st){alert("安定状態を選択してください");return;}
+  const o={
+    id:cur.id||("i"+Date.now()),
+    no:$("no").value,kind:$("kind").value,
+    lat:parseFloat($("lat").value)||null,lon:parseFloat($("lon").value)||null,
+    acc:cur.acc||null,
+    a:parseFloat($("a").value)||null,b:parseFloat($("b").value)||null,c:parseFloat($("c").value)||null,
+    theta:parseFloat($("theta").value)||null,
+    stability:parseInt(st.value),
+    memo:$("memo").value,
+    photos:cur.photos,
+    updated:new Date().toISOString()
+  };
+  await dbPut(o);items=await dbAll();updateCnt();
+  alert(o.no+" を保存しました");clearForm();
+};
+function updateCnt(){$("cnt").textContent=items.length+"件"}
+
+// ---------- 一覧 ----------
+function sortItems(){items.sort((x,y)=>(parseInt(x.no.replace(/\D/g,""))||0)-(parseInt(y.no.replace(/\D/g,""))||0));}
+async function renderList(){
+  items=await dbAll();sortItems();updateCnt();
+  $("listBox").innerHTML=items.map(i=>`
+  <div class="card"><div class="t">${i.no}　${i.kind}　安定状態${i.stability}</div>
+  <div class="small">${i.lat?i.lat.toFixed(6):'-'}, ${i.lon?i.lon.toFixed(6):'-'}　a${i.a||'-'} b${i.b||'-'} c${i.c||'-'} θ${i.theta||'-'}°</div>
+  <div class="small">${(i.memo||'').replace(/</g,'&lt;')}</div>
+  <div class="photos">${i.photos.map(p=>`<img src="${p}">`).join("")}</div>
+  <div class="row"><div><button class="btn sub" onclick="edit('${i.id}')">編集</button></div>
+  <div><button class="btn red" onclick="del('${i.id}')">削除</button></div></div></div>`).join("")||"<p>データがありません</p>";
+}
+window.edit=id=>{
+  const i=items.find(x=>x.id===id);cur={id:i.id,photos:[...i.photos],acc:i.acc};
+  $("no").value=i.no;$("kind").value=i.kind;
+  $("lat").value=i.lat??"";$("lon").value=i.lon??"";
+  $("a").value=i.a??"";$("b").value=i.b??"";$("c").value=i.c??"";$("theta").value=i.theta??"";
+  $("memo").value=i.memo||"";$("editing").textContent=i.no+" を編集中";
+  renderStab(i.stability);renderPhotos();
+  document.querySelector('nav button[data-tab=input]').click();
+};
+window.del=async id=>{if(confirm("削除しますか？")){await dbDel(id);renderList();}};
+$("btnAll").onclick=async()=>{if(confirm("全データを削除します。よろしいですか？")){await dbClear();renderList();}};
+
+// ---------- 書き出し ----------
+function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);}
+function dataURLtoBlob(d){const [h,b]=d.split(",");const m=h.match(/:(.*?);/)[1];const bin=atob(b);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:m});}
+$("btnExport").onclick=async()=>{
+  items=await dbAll();sortItems();
+  if(!items.length){alert("データがありません");return;}
+  // 写真は個別JPEGとJSON(photos参照)に分けず、JSON内にbase64で保持（内業側で展開）
+  const out={version:1,exported:new Date().toISOString(),items:items.map(i=>({...i}))};
+  const d=new Date();const stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}_${String(d.getHours()).padStart(2,"0")}${String(d.getMinutes()).padStart(2,"0")}`;
+  dl(new Blob([JSON.stringify(out)],{type:"application/json"}),`rockfall_${stamp}.json`);
+};
+$("btnImport").onclick=()=>$("importIn").click();
+$("importIn").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const j=JSON.parse(await f.text());
+  for(const i of j.items)await dbPut(i);
+  renderList();e.target.value="";
+};
+
+// ---------- 地図 ----------
+let map,baseLayer,markerLayer,meMarker;
+const TILES={
+  gsi:{u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:"国土地理院",z:18},
+  gsiphoto:{u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:"国土地理院",z:18},
+  osm:{u:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap contributors",z:19},
+  gmap:{u:"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",a:"© Google",z:20},
+  gsat:{u:"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",a:"© Google",z:20}
+};
+async function initMap(){
+  items=await dbAll();
+  if(!map){
+    map=L.map("map").setView([36.525,137.927],15);
+    markerLayer=L.layerGroup().addTo(map);
+    setBase("gsi");
+    $("mapType").onchange=e=>setBase(e.target.value);
+    map.locate({watch:true,enableHighAccuracy:true});
+    map.on("locationfound",e=>{
+      if(!meMarker)meMarker=L.circleMarker(e.latlng,{radius:8,color:"#fff",weight:2,fillColor:"#1e90ff",fillOpacity:1}).addTo(map);
+      else meMarker.setLatLng(e.latlng);
+    });
+  }
+  setTimeout(()=>map.invalidateSize(),100);
+  markerLayer.clearLayers();
+  const pts=[];
+  const colors={1:"#c0392b",2:"#e67e22",3:"#f1c40f",4:"#27ae60",5:"#2980b9"};
+  items.filter(i=>i.lat&&i.lon).forEach(i=>{
+    const m=L.marker([i.lat,i.lon],{icon:L.divIcon({className:"",
+      html:`<div style="background:${colors[i.stability]};color:#fff;border:2px solid #fff;border-radius:12px;padding:1px 6px;font-size:12px;font-weight:bold;white-space:nowrap;box-shadow:0 1px 3px #0008">${i.no}</div>`,iconSize:[40,20],iconAnchor:[20,10]})});
+    m.bindPopup(`<b>${i.no}</b> ${i.kind}<br>安定状態${i.stability}`).addTo(markerLayer);
+    pts.push([i.lat,i.lon]);
+  });
+  if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:18});
+}
+function setBase(k){
+  if(baseLayer)map.removeLayer(baseLayer);
+  const t=TILES[k];
+  baseLayer=L.tileLayer(t.u,{attribution:t.a,maxZoom:t.z}).addTo(map);
+}
+
+// ---------- 起動 ----------
+openDB().then(async()=>{items=await dbAll();updateCnt();$("no").value=nextNo();});
+</script>
+</body>
+</html>
