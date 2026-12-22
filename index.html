@@ -32,6 +32,10 @@
   .stab{border:1px solid #aaa;border-radius:6px;padding:8px;margin-top:6px;background:#fff;display:flex;gap:8px;align-items:flex-start}
   .stab input{width:auto;margin-top:3px}
   .stab.sel{border-color:#1f5f8b;background:#e8f1f8}
+  .seg{display:flex;gap:8px}
+  .seg label{flex:1;margin:0;font-weight:normal;border:1px solid #aaa;border-radius:6px;padding:10px;text-align:center;background:#fff;font-size:16px}
+  .seg label.sel{border-color:#1f5f8b;background:#e8f1f8;font-weight:bold}
+  .seg input{display:none}
 </style>
 </head>
 <body>
@@ -46,10 +50,13 @@
   <div class="card">
     <div class="small" id="editing">新規入力</div>
     <div class="row">
-      <div><label>番号</label><input id="no" placeholder="S1"></div>
+      <div><label>番号</label><input id="no" placeholder="1" inputmode="numeric"></div>
       <div><label>種別</label>
         <select id="kind"><option>浮石</option><option>転石</option></select></div>
     </div>
+
+    <label>配置形態</label>
+    <div class="seg" id="placeBox"></div>
 
     <label>位置（GPS）</label>
     <div class="row">
@@ -62,6 +69,7 @@
     <label>写真</label>
     <input type="file" id="photoIn" accept="image/*" capture="environment" multiple>
     <div class="photos" id="photos"></div>
+    <div class="small">※内業のExcelには1地点につき最大3枚が貼られます</div>
 
     <label>サイズ (m)</label>
     <div class="row">
@@ -87,8 +95,8 @@
 <section id="map">
   <label>地図の種類</label>
   <select id="mapType">
-    <option value="gsi">国土地理院（標準地図）</option>
-    <option value="gsiphoto">国土地理院（写真）</option>
+    <option value="gsi">国土地理院 標準地図</option>
+    <option value="gsiphoto">国土地理院 航空写真</option>
     <option value="osm">OpenStreetMap</option>
     <option value="gmap">Google Map（道路）</option>
     <option value="gsat">Google Map（航空写真）</option>
@@ -121,6 +129,7 @@ const EVAL = {
  4:"滑落する可能性がある",
  5:"滑落の可能性がほとんどない"
 };
+const PLACEMENTS = ["単体","群体"];
 
 // ---------- IndexedDB ----------
 let db;
@@ -159,9 +168,17 @@ function renderStab(sel){
 $("kind").onchange=()=>{renderStab(null)};
 renderStab(null);
 
+function renderPlace(sel){
+  $("placeBox").innerHTML=PLACEMENTS.map(p=>`
+   <label class="${sel===p?'sel':''}"><input type="radio" name="place" value="${p}" ${sel===p?'checked':''}>${p}</label>`).join("");
+  document.querySelectorAll('input[name=place]').forEach(r=>r.onchange=()=>renderPlace(r.value));
+}
+renderPlace("単体");
+
+// 番号は通し番号のみ（既存の"S1"等も数字部分だけ見る）
 function nextNo(){
-  const nums=items.map(i=>parseInt((i.no||"").replace(/\D/g,""))||0);
-  return "S"+((nums.length?Math.max(...nums):0)+1);
+  const nums=items.map(i=>parseInt(String(i.no||"").replace(/\D/g,""))||0);
+  return String((nums.length?Math.max(...nums):0)+1);
 }
 
 // ---------- GPS ----------
@@ -201,16 +218,18 @@ function clearForm(){
   ["lat","lon","a","b","c","theta","memo"].forEach(i=>$(i).value="");
   $("no").value=nextNo();$("kind").value="浮石";
   $("gpsinfo").textContent="未取得";$("editing").textContent="新規入力";
-  renderStab(null);renderPhotos();
+  renderStab(null);renderPlace("単体");renderPhotos();
 }
 $("btnClear").onclick=clearForm;
 $("btnSave").onclick=async()=>{
   const st=document.querySelector('input[name=stab]:checked');
+  const pl=document.querySelector('input[name=place]:checked');
   if(!$("no").value){alert("番号を入力してください");return;}
   if(!st){alert("安定状態を選択してください");return;}
   const o={
     id:cur.id||("i"+Date.now()),
     no:$("no").value,kind:$("kind").value,
+    placement:pl?pl.value:"単体",
     lat:parseFloat($("lat").value)||null,lon:parseFloat($("lon").value)||null,
     acc:cur.acc||null,
     a:parseFloat($("a").value)||null,b:parseFloat($("b").value)||null,c:parseFloat($("c").value)||null,
@@ -221,16 +240,16 @@ $("btnSave").onclick=async()=>{
     updated:new Date().toISOString()
   };
   await dbPut(o);items=await dbAll();updateCnt();
-  alert(o.no+" を保存しました");clearForm();
+  alert("番号 "+o.no+" を保存しました");clearForm();
 };
 function updateCnt(){$("cnt").textContent=items.length+"件"}
 
 // ---------- 一覧 ----------
-function sortItems(){items.sort((x,y)=>(parseInt(x.no.replace(/\D/g,""))||0)-(parseInt(y.no.replace(/\D/g,""))||0));}
+function sortItems(){items.sort((x,y)=>(parseInt(String(x.no).replace(/\D/g,""))||0)-(parseInt(String(y.no).replace(/\D/g,""))||0));}
 async function renderList(){
   items=await dbAll();sortItems();updateCnt();
   $("listBox").innerHTML=items.map(i=>`
-  <div class="card"><div class="t">${i.no}　${i.kind}　安定状態${i.stability}</div>
+  <div class="card"><div class="t">${i.no}　${i.kind}　${i.placement||"単体"}　安定状態${i.stability}</div>
   <div class="small">${i.lat?i.lat.toFixed(6):'-'}, ${i.lon?i.lon.toFixed(6):'-'}　a${i.a||'-'} b${i.b||'-'} c${i.c||'-'} θ${i.theta||'-'}°</div>
   <div class="small">${(i.memo||'').replace(/</g,'&lt;')}</div>
   <div class="photos">${i.photos.map(p=>`<img src="${p}">`).join("")}</div>
@@ -242,8 +261,8 @@ window.edit=id=>{
   $("no").value=i.no;$("kind").value=i.kind;
   $("lat").value=i.lat??"";$("lon").value=i.lon??"";
   $("a").value=i.a??"";$("b").value=i.b??"";$("c").value=i.c??"";$("theta").value=i.theta??"";
-  $("memo").value=i.memo||"";$("editing").textContent=i.no+" を編集中";
-  renderStab(i.stability);renderPhotos();
+  $("memo").value=i.memo||"";$("editing").textContent="番号 "+i.no+" を編集中";
+  renderStab(i.stability);renderPlace(i.placement||"単体");renderPhotos();
   document.querySelector('nav button[data-tab=input]').click();
 };
 window.del=async id=>{if(confirm("削除しますか？")){await dbDel(id);renderList();}};
@@ -251,12 +270,10 @@ $("btnAll").onclick=async()=>{if(confirm("全データを削除します。よ�
 
 // ---------- 書き出し ----------
 function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);}
-function dataURLtoBlob(d){const [h,b]=d.split(",");const m=h.match(/:(.*?);/)[1];const bin=atob(b);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:m});}
 $("btnExport").onclick=async()=>{
   items=await dbAll();sortItems();
   if(!items.length){alert("データがありません");return;}
-  // 写真は個別JPEGとJSON(photos参照)に分けず、JSON内にbase64で保持（内業側で展開）
-  const out={version:1,exported:new Date().toISOString(),items:items.map(i=>({...i}))};
+  const out={version:2,exported:new Date().toISOString(),items:items.map(i=>({...i}))};
   const d=new Date();const stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}_${String(d.getHours()).padStart(2,"0")}${String(d.getMinutes()).padStart(2,"0")}`;
   dl(new Blob([JSON.stringify(out)],{type:"application/json"}),`rockfall_${stamp}.json`);
 };
@@ -271,8 +288,8 @@ $("importIn").onchange=async e=>{
 // ---------- 地図 ----------
 let map,baseLayer,markerLayer,meMarker;
 const TILES={
-  gsi:{u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:"国土地理院",z:18},
-  gsiphoto:{u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:"国土地理院",z:18},
+  gsi:{u:"https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",a:"<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>",z:18},
+  gsiphoto:{u:"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",a:"<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank'>国土地理院</a>",z:18},
   osm:{u:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap contributors",z:19},
   gmap:{u:"https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",a:"© Google",z:20},
   gsat:{u:"https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",a:"© Google",z:20}
@@ -297,7 +314,7 @@ async function initMap(){
   items.filter(i=>i.lat&&i.lon).forEach(i=>{
     const m=L.marker([i.lat,i.lon],{icon:L.divIcon({className:"",
       html:`<div style="background:${colors[i.stability]};color:#fff;border:2px solid #fff;border-radius:12px;padding:1px 6px;font-size:12px;font-weight:bold;white-space:nowrap;box-shadow:0 1px 3px #0008">${i.no}</div>`,iconSize:[40,20],iconAnchor:[20,10]})});
-    m.bindPopup(`<b>${i.no}</b> ${i.kind}<br>安定状態${i.stability}`).addTo(markerLayer);
+    m.bindPopup(`<b>${i.no}</b> ${i.kind}（${i.placement||"単体"}）<br>安定状態${i.stability}`).addTo(markerLayer);
     pts.push([i.lat,i.lon]);
   });
   if(pts.length)map.fitBounds(pts,{padding:[30,30],maxZoom:18});
