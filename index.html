@@ -24,11 +24,13 @@
   .btn.red{background:#c0392b}
   .btn.green{background:#2e8b57}
   .btn.orange{background:#e67e22}
+  .btn:disabled{opacity:.6}
   .card{background:#fff;border-radius:8px;padding:10px;margin-bottom:10px;box-shadow:0 1px 3px #0003}
   .card .t{font-weight:bold}
   .photos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
   .photos img{width:90px;height:90px;object-fit:cover;border-radius:6px}
   .small{font-size:12px;color:#555}
+  .err{color:#c0392b}
   .stab{border:1px solid #aaa;border-radius:6px;padding:8px;margin-top:6px;background:#fff;display:flex;gap:8px;align-items:flex-start}
   .stab input{width:auto;margin-top:3px}
   .stab.sel{border-color:#1f5f8b;background:#e8f1f8}
@@ -85,9 +87,9 @@
 
     <label>サイズ (m)</label>
     <div class="row">
-      <div><input id="a" placeholder="a" inputmode="decimal"></div>
-      <div><input id="b" placeholder="b" inputmode="decimal"></div>
-      <div><input id="c" placeholder="c" inputmode="decimal"></div>
+      <div><input id="a" placeholder="高さ" inputmode="decimal"></div>
+      <div><input id="b" placeholder="幅" inputmode="decimal"></div>
+      <div><input id="c" placeholder="奥行" inputmode="decimal"></div>
     </div>
 
     <label>斜面勾配 θ (°)</label>
@@ -204,71 +206,118 @@ function nextNo(){
 }
 
 // ---------- GPS（緯度・経度・標高） ----------
-function getPosition(){
-  return new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(res,rej,
-    {enableHighAccuracy:true,timeout:30000,maximumAge:0}));
+function geoErrorText(e){
+  if(!window.isSecureContext)return "https:// のURLで開いてください（現在のURLでは位置情報が使えません）";
+  if(!navigator.geolocation)return "この端末・ブラウザは位置情報に対応していません";
+  switch(e&&e.code){
+    case 1:return "位置情報の許可がありません。Chromeのアドレス欄左のアイコン→権限→位置情報を「許可」にし、スマホの位置情報もオンにしてください";
+    case 2:return "位置を特定できません。屋外や窓際など、空の開けた場所で再度お試しください";
+    case 3:return "時間切れです。屋外で再度お試しください";
+    default:return (e&&e.message)||"不明なエラー";
+  }
+}
+// 高精度で最大20秒測位し、最も精度のよい結果を採用。失敗したら低精度設定で再試行
+function getPosition(onProgress){
+  return new Promise((resolve,reject)=>{
+    if(!navigator.geolocation){reject({code:0});return}
+    let best=null,done=false,wid=null,timer=null;
+    const finish=(ok,err)=>{
+      if(done)return;done=true;
+      if(wid!==null)navigator.geolocation.clearWatch(wid);
+      if(timer)clearTimeout(timer);
+      if(ok)resolve(ok);else reject(err);
+    };
+    const fallback=(err)=>{
+      navigator.geolocation.getCurrentPosition(
+        p=>finish(p),
+        e2=>finish(null,e2||err),
+        {enableHighAccuracy:false,timeout:15000,maximumAge:60000});
+    };
+    wid=navigator.geolocation.watchPosition(p=>{
+      if(!best||p.coords.accuracy<best.coords.accuracy)best=p;
+      if(onProgress)onProgress(best);
+      if(best.coords.accuracy<=10)finish(best);        // 十分な精度ならすぐ採用
+    },e=>{
+      if(e.code===1){finish(null,e);return}            // 許可なしは即エラー
+      if(best)finish(best);else{
+        if(wid!==null){navigator.geolocation.clearWatch(wid);wid=null}
+        fallback(e);
+      }
+    },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+    timer=setTimeout(()=>{
+      if(done)return;
+      if(best)finish(best);
+      else{
+        if(wid!==null){navigator.geolocation.clearWatch(wid);wid=null}
+        fallback({code:3});
+      }
+    },20000);
+  });
+}
+function applyPosition(p,labelPrefix){
+  $("lat").value=p.coords.latitude.toFixed(7);
+  $("lon").value=p.coords.longitude.toFixed(7);
+  const hasAlt=(p.coords.altitude!==null&&p.coords.altitude!==undefined&&!isNaN(p.coords.altitude));
+  if(hasAlt)$("alt").value=p.coords.altitude.toFixed(1);
+  cur.acc=p.coords.accuracy;
+  $("gpsinfo").classList.remove("err");
+  $("gpsinfo").textContent=(labelPrefix||"")+
+    `水平精度 約${Math.round(p.coords.accuracy)}m`+
+    (hasAlt?`／標高精度 約${p.coords.altitudeAccuracy!=null?Math.round(p.coords.altitudeAccuracy)+"m":"不明"}`:"／標高は取得できませんでした（手入力できます）")+
+    `　${new Date().toLocaleTimeString()}`;
+  return hasAlt;
 }
 $("btnGps").onclick=async()=>{
-  $("gpsinfo").textContent="取得中...";
+  const btn=$("btnGps");
+  btn.disabled=true;
+  $("gpsinfo").classList.remove("err");
+  $("gpsinfo").textContent="測位中...（最大20秒）";
   try{
-    const p=await getPosition();
-    $("lat").value=p.coords.latitude.toFixed(7);
-    $("lon").value=p.coords.longitude.toFixed(7);
-    const hasAlt=(p.coords.altitude!==null&&!isNaN(p.coords.altitude));
-    if(hasAlt)$("alt").value=p.coords.altitude.toFixed(1);
-    cur.acc=p.coords.accuracy;
-    cur.altAcc=p.coords.altitudeAccuracy;
-    $("gpsinfo").textContent=
-      `水平精度 約${Math.round(p.coords.accuracy)}m`+
-      (hasAlt?`／標高精度 約${p.coords.altitudeAccuracy!=null?Math.round(p.coords.altitudeAccuracy)+"m":"不明"}`:"／標高は取得できませんでした（手入力できます）")+
-      `　${new Date().toLocaleTimeString()}`;
+    const p=await getPosition(b=>{
+      $("gpsinfo").textContent=`測位中... 現在の精度 約${Math.round(b.coords.accuracy)}m`;
+    });
+    applyPosition(p);
   }catch(e){
-    $("gpsinfo").textContent="取得失敗："+e.message;
+    $("gpsinfo").classList.add("err");
+    $("gpsinfo").textContent="取得失敗："+geoErrorText(e);
   }
+  btn.disabled=false;
 };
 
 // ---------- 写真（撮影時の位置をEXIFに書き込む） ----------
-function toRational(v){
-  // 正の数を[分子,分母]に
-  const den=1000000;
-  return [Math.round(Math.abs(v)*den),den];
-}
+function pushU16(a,v){a.push(v&255,(v>>8)&255)}
+function pushU32(a,v){a.push(v&255,(v>>8)&255,(v>>16)&255,(v>>24)&255)}
+function toRational(v){const den=1000000;return [Math.round(Math.abs(v)*den),den]}
 function dmsRationals(v){
   v=Math.abs(v);
   const d=Math.floor(v),m=Math.floor((v-d)*60),s=((v-d)*60-m)*60;
   return [[d,1],[m,1],[Math.round(s*10000),10000]];
 }
 function buildGpsExif(lat,lon,alt){
-  // GPS IFD を含むAPP1(EXIF)セグメントを作る（リトルエンディアン）
   const entries=[];
   const ascii=(s)=>{const a=[];for(let i=0;i<s.length;i++)a.push(s.charCodeAt(i));a.push(0);return a};
-  // tag, type(1 BYTE,2 ASCII,5 RATIONAL), count, valueBytes
-  entries.push({tag:0,type:1,count:4,val:[2,3,0,0]});                       // GPSVersionID
-  entries.push({tag:1,type:2,count:2,val:ascii(lat>=0?"N":"S")});           // GPSLatitudeRef
-  entries.push({tag:2,type:5,count:3,rat:dmsRationals(lat)});               // GPSLatitude
-  entries.push({tag:3,type:2,count:2,val:ascii(lon>=0?"E":"W")});           // GPSLongitudeRef
-  entries.push({tag:4,type:5,count:3,rat:dmsRationals(lon)});               // GPSLongitude
+  entries.push({tag:0,type:1,count:4,val:[2,3,0,0]});
+  entries.push({tag:1,type:2,count:2,val:ascii(lat>=0?"N":"S")});
+  entries.push({tag:2,type:5,count:3,rat:dmsRationals(lat)});
+  entries.push({tag:3,type:2,count:2,val:ascii(lon>=0?"E":"W")});
+  entries.push({tag:4,type:5,count:3,rat:dmsRationals(lon)});
   if(alt!==null&&!isNaN(alt)){
-    entries.push({tag:5,type:1,count:1,val:[alt<0?1:0]});                   // GPSAltitudeRef
-    entries.push({tag:6,type:5,count:1,rat:[toRational(alt)]});             // GPSAltitude
+    entries.push({tag:5,type:1,count:1,val:[alt<0?1:0]});
+    entries.push({tag:6,type:5,count:1,rat:[toRational(alt)]});
   }
   const n=entries.length;
-  // レイアウト: TIFFヘッダ(8) + IFD0(2+12+4) + GPS IFD(2+12n+4) + データ領域
-  const ifd0Off=8;
-  const ifd0Size=2+12+4;
+  const ifd0Off=8,ifd0Size=2+12+4;
   const gpsOff=ifd0Off+ifd0Size;
   const gpsSize=2+12*n+4;
   let dataOff=gpsOff+gpsSize;
   const dataParts=[];
   const ents=entries.map(e=>{
     let bytes;
-    if(e.rat){
-      bytes=[];e.rat.forEach(r=>{pushU32(bytes,r[0]);pushU32(bytes,r[1])});
-    }else bytes=e.val;
+    if(e.rat){bytes=[];e.rat.forEach(r=>{pushU32(bytes,r[0]);pushU32(bytes,r[1])})}
+    else bytes=e.val;
     let valueField;
-    if(bytes.length<=4){
-      valueField=bytes.concat([0,0,0,0]).slice(0,4);
-    }else{
+    if(bytes.length<=4){valueField=bytes.concat([0,0,0,0]).slice(0,4)}
+    else{
       valueField=[];pushU32(valueField,dataOff);
       dataParts.push(bytes);dataOff+=bytes.length;
       if(bytes.length%2){dataParts.push([0]);dataOff+=1}
@@ -276,21 +325,19 @@ function buildGpsExif(lat,lon,alt){
     return {tag:e.tag,type:e.type,count:e.count,field:valueField};
   });
   const out=[];
-  out.push(0x49,0x49,0x2A,0x00);pushU32(out,ifd0Off);                      // TIFFヘッダ
-  pushU16(out,1);                                                           // IFD0: 1エントリ
-  pushU16(out,0x8825);pushU16(out,4);pushU32(out,1);pushU32(out,gpsOff);   // GPS IFDへのポインタ
+  out.push(0x49,0x49,0x2A,0x00);pushU32(out,ifd0Off);
+  pushU16(out,1);
+  pushU16(out,0x8825);pushU16(out,4);pushU32(out,1);pushU32(out,gpsOff);
   pushU32(out,0);
   pushU16(out,n);
   ents.forEach(e=>{pushU16(out,e.tag);pushU16(out,e.type);pushU32(out,e.count);e.field.forEach(b=>out.push(b))});
   pushU32(out,0);
   dataParts.forEach(p=>p.forEach(b=>out.push(b)));
-  const header=[0x45,0x78,0x69,0x66,0,0];                                   // "Exif\0\0"
+  const header=[0x45,0x78,0x69,0x66,0,0];
   const body=header.concat(out);
   const seg=[0xFF,0xE1,((body.length+2)>>8)&255,(body.length+2)&255].concat(body);
   return new Uint8Array(seg);
 }
-function pushU16(a,v){a.push(v&255,(v>>8)&255)}
-function pushU32(a,v){a.push(v&255,(v>>8)&255,(v>>16)&255,(v>>24)&255)}
 function dataURLtoU8(d){const b=atob(d.split(",")[1]);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 function u8toDataURL(u){
   let s="";const ch=0x8000;
@@ -302,7 +349,6 @@ function embedGps(dataUrl,lat,lon,alt){
     if(lat==null||lon==null||isNaN(lat)||isNaN(lon))return dataUrl;
     const src=dataURLtoU8(dataUrl);
     if(src[0]!==0xFF||src[1]!==0xD8)return dataUrl;
-    // 既存のAPP0(JFIF)の後ろ、またはSOIの直後にEXIFを挿入
     let pos=2;
     if(src[2]===0xFF&&src[3]===0xE0){pos=4+((src[4]<<8)|src[5]);}
     const exif=buildGpsExif(lat,lon,alt);
@@ -326,25 +372,30 @@ function resize(file,max=1600){return new Promise(res=>{
 
 $("btnCamera").onclick=()=>$("photoIn").click();
 $("photoIn").onchange=async e=>{
+  const files=Array.from(e.target.files||[]);
+  e.target.value="";
+  if(!files.length)return;
   // 撮影時点の位置（入力欄の値）をEXIFに記録。未入力なら取得を試みる
   let lat=parseFloat($("lat").value),lon=parseFloat($("lon").value),alt=parseFloat($("alt").value);
   if(isNaN(lat)||isNaN(lon)){
     try{
+      $("gpsinfo").classList.remove("err");
+      $("gpsinfo").textContent="撮影位置を取得中...";
       const p=await getPosition();
+      applyPosition(p,"撮影時に取得：");
       lat=p.coords.latitude;lon=p.coords.longitude;
-      alt=(p.coords.altitude!==null&&!isNaN(p.coords.altitude))?p.coords.altitude:NaN;
-      $("lat").value=lat.toFixed(7);$("lon").value=lon.toFixed(7);
-      if(!isNaN(alt))$("alt").value=alt.toFixed(1);
-      cur.acc=p.coords.accuracy;
-      $("gpsinfo").textContent=`撮影時に位置を取得（水平精度 約${Math.round(p.coords.accuracy)}m）`;
-    }catch(err){/* 位置なしで続行 */}
+      alt=(p.coords.altitude!==null&&p.coords.altitude!==undefined&&!isNaN(p.coords.altitude))?p.coords.altitude:NaN;
+    }catch(err){
+      $("gpsinfo").classList.add("err");
+      $("gpsinfo").textContent="位置を取得できなかったため、写真に位置情報は記録されません："+geoErrorText(err);
+    }
   }
-  for(const f of e.target.files){
+  for(const f of files){
     let d=await resize(f);
     d=embedGps(d,lat,lon,isNaN(alt)?null:alt);
     cur.photos.push(d);
   }
-  e.target.value="";renderPhotos();
+  renderPhotos();
 };
 function renderPhotos(){
   $("photos").innerHTML=cur.photos.map((p,i)=>`<img src="${p}" onclick="delPhoto(${i})">`).join("");
@@ -356,6 +407,7 @@ function clearForm(){
   cur={id:null,photos:[]};
   ["lat","lon","alt","a","b","c","theta","memo"].forEach(i=>$(i).value="");
   $("no").value=nextNo();$("kind").value="浮石";
+  $("gpsinfo").classList.remove("err");
   $("gpsinfo").textContent="未取得";$("editing").textContent="新規入力";
   renderStab(null);renderPlace("単体");renderPhotos();
 }
@@ -391,7 +443,7 @@ async function renderList(){
   $("listBox").innerHTML=items.map(i=>`
   <div class="card"><div class="t">${i.no}　${i.kind}　${i.placement||"単体"}　安定状態${i.stability}</div>
   <div class="small">${i.lat?i.lat.toFixed(6):'-'}, ${i.lon?i.lon.toFixed(6):'-'}　標高${i.alt!=null?i.alt.toFixed(1)+'m':'-'}</div>
-  <div class="small">a${i.a||'-'} b${i.b||'-'} c${i.c||'-'} θ${i.theta||'-'}°</div>
+  <div class="small">高さ${i.a||'-'} 幅${i.b||'-'} 奥行${i.c||'-'} θ${i.theta||'-'}°</div>
   <div class="small">${(i.memo||'').replace(/</g,'&lt;')}</div>
   <div class="photos">${i.photos.map(p=>`<img src="${p}">`).join("")}</div>
   <div class="row"><div><button class="btn sub" onclick="edit('${i.id}')">編集</button></div>
