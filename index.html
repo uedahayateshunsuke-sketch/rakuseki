@@ -236,9 +236,9 @@ function getPosition(onProgress){
     wid=navigator.geolocation.watchPosition(p=>{
       if(!best||p.coords.accuracy<best.coords.accuracy)best=p;
       if(onProgress)onProgress(best);
-      if(best.coords.accuracy<=10)finish(best);        // 十分な精度ならすぐ採用
+      if(best.coords.accuracy<=10)finish(best);
     },e=>{
-      if(e.code===1){finish(null,e);return}            // 許可なしは即エラー
+      if(e.code===1){finish(null,e);return}
       if(best)finish(best);else{
         if(wid!==null){navigator.geolocation.clearWatch(wid);wid=null}
         fallback(e);
@@ -375,7 +375,6 @@ $("photoIn").onchange=async e=>{
   const files=Array.from(e.target.files||[]);
   e.target.value="";
   if(!files.length)return;
-  // 撮影時点の位置（入力欄の値）をEXIFに記録。未入力なら取得を試みる
   let lat=parseFloat($("lat").value),lon=parseFloat($("lon").value),alt=parseFloat($("alt").value);
   if(isNaN(lat)||isNaN(lon)){
     try{
@@ -412,11 +411,31 @@ function clearForm(){
   renderStab(null);renderPlace("単体");renderPhotos();
 }
 $("btnClear").onclick=clearForm;
+
+// memo以外で未入力の項目を調べる
+function emptyFields(){
+  const miss=[];
+  const blank=id=>String($(id).value||"").trim()==="";
+  if(blank("lat")||blank("lon"))miss.push("位置（緯度・経度）");
+  if(blank("alt"))miss.push("標高");
+  if(cur.photos.length===0)miss.push("写真");
+  if(blank("a"))miss.push("高さ");
+  if(blank("b"))miss.push("幅");
+  if(blank("c"))miss.push("奥行");
+  if(blank("theta"))miss.push("斜面勾配θ");
+  return miss;
+}
+
 $("btnSave").onclick=async()=>{
   const st=document.querySelector('input[name=stab]:checked');
   const pl=document.querySelector('input[name=place]:checked');
   if(!$("no").value){alert("番号を入力してください");return;}
   if(!st){alert("安定状態を選択してください");return;}
+  const miss=emptyFields();
+  if(miss.length){
+    const ok=confirm("次の項目が未入力です。\n\n・"+miss.join("\n・")+"\n\nこのまま保存しますか？\n（OK＝保存する／キャンセル＝入力に戻る）");
+    if(!ok)return;
+  }
   const o={
     id:cur.id||("i"+Date.now()),
     no:$("no").value,kind:$("kind").value,
@@ -432,7 +451,7 @@ $("btnSave").onclick=async()=>{
     updated:new Date().toISOString()
   };
   await dbPut(o);items=await dbAll();updateCnt();
-  alert("番号 "+o.no+" を保存しました");clearForm();
+  alert("番号 "+o.no+" を保存しました"+(miss.length?"\n（未入力：「"+miss.join("」「")+"」）":""));clearForm();
 };
 function updateCnt(){$("cnt").textContent=items.length+"件"}
 
